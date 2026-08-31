@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from homeassistant.components.device_tracker.config_entry import BaseTrackerEntity
+from homeassistant.components.device_tracker import BaseScannerEntity
 from homeassistant.components.device_tracker.const import SourceType
-from homeassistant.const import MATCH_ALL, STATE_HOME
+from homeassistant.const import MATCH_ALL, STATE_HOME, STATE_NOT_HOME
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
@@ -69,8 +69,12 @@ async def async_setup_entry(
     # await coordinator.async_config_entry_first_refresh()
 
 
-class BermudaDeviceTracker(BermudaEntity, BaseTrackerEntity):
+class BermudaDeviceTracker(BermudaEntity, BaseScannerEntity):
     """A trackable Bermuda Device."""
+
+    # We switched from BaseTrackerEntity to BaseScannerEntity for in_zone changes
+    # and also because Tracker now seems more reliant on the lat/long
+    # being present in order to report state correctly).
 
     _attr_should_poll = False
     _attr_has_entity_name = True
@@ -81,6 +85,7 @@ class BermudaDeviceTracker(BermudaEntity, BaseTrackerEntity):
     # BaseTrackerEntity narrows Entity's EntityCategory | None to EntityCategory,
     # but we intentionally want None here (no category = primary entity).
     _attr_entity_category = None  # type: ignore[assignment]
+    _attr_source_type = SourceType.BLUETOOTH_LE
 
     # Exclude ALL extra_state_attributes from the recorder database.
     # The "scanner" and "area" attributes duplicate data already available
@@ -104,14 +109,12 @@ class BermudaDeviceTracker(BermudaEntity, BaseTrackerEntity):
         return {"scanner": _scannername, "area": self._device.area_name}
 
     @property
-    def state(self) -> str:
-        """Return the state of the device."""
-        return self._device.zone
-
-    @property
-    def source_type(self) -> SourceType:
-        """Return the source type, eg gps or router, of the device."""
-        return SourceType.BLUETOOTH_LE
+    def is_connected(self) -> bool | None:
+        """Give boolean result for home/not_home."""
+        if self._device.zone is None:
+            return None
+        # if anything other than not home, we are connected.
+        return self._device.zone != STATE_NOT_HOME
 
     @property
     def icon(self) -> str:
