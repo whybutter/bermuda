@@ -721,6 +721,107 @@ class TestHandleDevregChangesExtended:
             coordinator.handle_devreg_changes(event)
 
 
+class TestHandleDevregChangesMalformedIdentifiers:
+    """Regression tests for malformed device-registry identifiers.
+
+    Ports agittins/bermuda@2fa41ae: HA device identifiers are expected to be
+    (domain, id) tuples, but a buggy integration can register a malformed one
+    (e.g. a Plejd device seen in the wild whose id string was stored as many
+    single-character elements). Upstream unpacks identifiers directly
+    (``for ident_type, ident_id in identifiers``), so a too-short OR
+    too-long identifier raises ValueError and kills the whole devreg handler
+    for the entire HA instance.
+
+    This fork relocated the identifier scan (to add FMDN/GoogleFindMy-HA
+    resolver support, see commit 2a046d1 / closed upstream PR #727) and reads
+    identifiers via indexing (``identifier[0], identifier[1]``) rather than
+    unpacking, specifically to tolerate 3+ element identifiers from
+    integrations like HomeKit. That means only identifiers with FEWER than 2
+    elements can raise (IndexError); identifiers with MORE than 2 elements
+    are already handled safely by design and must keep working. These tests
+    confirm both a too-short and a too-long malformed identifier are handled
+    without crashing, alongside a valid identifier in the same device entry.
+    """
+
+    def test_handle_update_with_too_short_identifier_does_not_crash(self, hass: HomeAssistant) -> None:
+        """A 1-element (or empty) identifier must be skipped, not crash the handler."""
+        coordinator = _make_coordinator(hass)
+        device = coordinator._get_or_create_device("aa:bb:cc:dd:ee:ff")
+        device.name_by_user = None
+
+        mock_device_entry = MagicMock()
+        mock_device_entry.identifiers = {
+            ("only_one_element",),  # malformed: fewer than 2 elements
+            (DOMAIN, "aa:bb:cc:dd:ee:ff"),  # valid (domain, id)
+        }
+        mock_device_entry.connections = set()
+        mock_device_entry.name_by_user = "Custom Name"
+
+        with patch.object(coordinator.dr, "async_get", return_value=mock_device_entry):
+            event = SimpleNamespace(data={"action": "update", "device_id": "test-device-id", "changes": {}})
+
+            # Previously could raise IndexError on the malformed identifier.
+            coordinator.handle_devreg_changes(event)
+
+        # The valid identifier was still processed.
+        assert device.name_by_user == "Custom Name"
+
+    def test_handle_update_with_too_long_identifier_does_not_crash(self, hass: HomeAssistant) -> None:
+        """A many-element identifier (e.g. the Plejd bug) must not crash the handler.
+
+        The fork's indexing-based read (``identifier[0], identifier[1]``) already
+        tolerates extra elements without raising, unlike upstream's strict
+        unpack. This test locks that behaviour in as a regression guard.
+        """
+        coordinator = _make_coordinator(hass)
+        device = coordinator._get_or_create_device("aa:bb:cc:dd:ee:ff")
+        device.name_by_user = None
+
+        mock_device_entry = MagicMock()
+        mock_device_entry.identifiers = {
+            ("plejd", "D", "8", "9", "D", "F", "D", "A"),  # malformed: many single-char elements
+            (DOMAIN, "aa:bb:cc:dd:ee:ff"),  # valid (domain, id)
+        }
+        mock_device_entry.connections = set()
+        mock_device_entry.name_by_user = "Custom Name"
+
+        with patch.object(coordinator.dr, "async_get", return_value=mock_device_entry):
+            event = SimpleNamespace(data={"action": "update", "device_id": "test-device-id", "changes": {}})
+
+            # Previously would have raised ValueError under upstream's strict unpack;
+            # confirms the fork's relocated code handles it without crashing.
+            coordinator.handle_devreg_changes(event)
+
+        # The valid identifier was still processed.
+        assert device.name_by_user == "Custom Name"
+
+    def test_handle_update_with_homekit_style_three_element_identifier(self, hass: HomeAssistant) -> None:
+        """A legitimate 3-element identifier (e.g. HomeKit's (domain, id, type)) must still work.
+
+        This guards against a naive port of upstream's ``!= 2`` guard, which would
+        reject these and regress commit 2a046d1 (closed upstream PR #727), which this
+        fork adopted specifically to support HomeKit-style identifiers.
+        """
+        coordinator = _make_coordinator(hass)
+        device = coordinator._get_or_create_device("aa:bb:cc:dd:ee:ff")
+        device.name_by_user = None
+
+        mock_device_entry = MagicMock()
+        mock_device_entry.identifiers = {
+            (DOMAIN, "aa:bb:cc:dd:ee:ff", "extra-homekit-type-field"),  # 3-element, still valid
+        }
+        mock_device_entry.connections = set()
+        mock_device_entry.name_by_user = "Custom Name"
+
+        with patch.object(coordinator.dr, "async_get", return_value=mock_device_entry):
+            event = SimpleNamespace(data={"action": "update", "device_id": "test-device-id", "changes": {}})
+
+            coordinator.handle_devreg_changes(event)
+
+        # A 3+ element identifier must still be read (first two fields), not skipped.
+        assert device.name_by_user == "Custom Name"
+
+
 class TestGetManufacturerFromIdExtended:
     """Additional tests for get_manufacturer_from_id method."""
 
