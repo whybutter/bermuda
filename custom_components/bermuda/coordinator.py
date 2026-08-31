@@ -501,9 +501,18 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator[Any]):
             if device_entry := self.dr.async_get(ev.data["device_id"]):
                 # Work out if it's a device that interests us and respond appropriately.
                 # First check identifiers for googlefindmy devices
-                # Handle variable-length identifiers (some integrations like HomeKit use 3+ elements)
+                # Handle variable-length identifiers (some integrations like HomeKit use 3+
+                # elements, e.g. (domain, id, type)) by reading only the first two fields.
+                # Identifiers with fewer than 2 elements are malformed (observed in the wild
+                # from buggy integrations such as Plejd) and are skipped rather than risking
+                # an IndexError that would kill this whole handler.
                 for identifier in device_entry.identifiers:
                     if len(identifier) < 2:
+                        _LOGGER.debug(
+                            "Ignoring malformed device identifier on %s: %s",
+                            ev.data["device_id"],
+                            identifier,
+                        )
                         continue
                     ident_type, ident_id = identifier[0], identifier[1]
                     if ident_type == DOMAIN_GOOGLEFINDMY:
