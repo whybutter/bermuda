@@ -503,7 +503,21 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator[Any]):
                 # First check identifiers for googlefindmy devices
                 # Handle variable-length identifiers (some integrations like HomeKit use 3+ elements)
                 for identifier in device_entry.identifiers:
+                    # HA device identifiers are expected to be (domain, id) tuples,
+                    # but a buggy integration can register a malformed one (e.g. a
+                    # bare string that unpacks into many values), or an identifier
+                    # with extra elements (some integrations like HomeKit use 3+
+                    # elements). We use `< 2` rather than upstream's `!= 2` check
+                    # intentionally: we access identifier[0]/identifier[1] by index
+                    # rather than tuple-unpacking, so over-length identifiers (e.g.
+                    # 3-element HomeKit ones) are handled fine and shouldn't be
+                    # rejected — only identifiers too short to index are skipped.
                     if len(identifier) < 2:
+                        _LOGGER.debug(
+                            "Ignoring malformed device identifier on %s: %s",
+                            ev.data["device_id"],
+                            identifier,
+                        )
                         continue
                     ident_type, ident_id = identifier[0], identifier[1]
                     if ident_type == DOMAIN_GOOGLEFINDMY:
