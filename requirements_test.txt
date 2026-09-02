@@ -1,6 +1,11 @@
 -r requirements.txt
-pytest-homeassistant-custom-component>=0.13.100
 pre-commit
-# AJG 2024-04-07: github not completing tests due to this.
+# Pin pytest-homeassistant-custom-component to a version that resolves
+# homeassistant==2026.7.2 (or newer), which includes BaseScannerEntity
+# (added upstream in home-assistant/core#171063, merged 2026-05-20).
+# Without an active lower bound here, pip can resolve a stale transitive
+# homeassistant pin that predates BaseScannerEntity, breaking the
+# device_tracker import at test collection time.
+pytest-homeassistant-custom-component>=0.13.346
 habluetooth
 bluetooth_data_tools
